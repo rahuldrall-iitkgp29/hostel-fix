@@ -25,7 +25,7 @@ async function verifyLocalTestServer() {
     await verifyServer(client);
   } catch {
     throw new Error(
-      'Project-local rs0 is unavailable or unowned. Run scripts/mongodb/start.ps1 and status.ps1.'
+      'Project-local rs0 is unavailable or unowned. Run npm run db:start and npm run db:status.'
     );
   } finally {
     await client.close();

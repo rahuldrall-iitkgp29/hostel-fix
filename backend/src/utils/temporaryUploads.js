@@ -7,7 +7,7 @@ async function removeTemporaryUpload(filepath) {
       return;
     } catch (error) {
       if (error.code === 'ENOENT') return;
-      // Formidable may still be closing its write stream after an error on Windows.
+      // Allow the multipart write stream to finish closing after an error.
       if (attempt === 4) throw error;
       await delay(50);
     }

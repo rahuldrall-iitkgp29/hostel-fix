@@ -1,7 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { createRequire } = require('node:module');
-const root = path.resolve(__dirname, '..');
+const { projectRoot: root, pathsForPort } = require('./mongodb/paths');
 const backendRequire = createRequire(path.join(root, 'backend/package.json'));
 const runtime = path.join(root, '.local/project-runtime');
 function localPort(source = process.env) {
@@ -19,40 +19,55 @@ function localPort(source = process.env) {
   const candidates = [];
   const local = path.join(root, '.local');
   for (const name of fs.existsSync(local) ? fs.readdirSync(local) : []) {
-    const directory =
+    const port =
       name === 'mongodb-runtime'
-        ? path.join(local, name)
-        : /^mongodb-test-\d+$/.test(name)
-          ? path.join(local, name, 'mongodb-runtime')
-          : null;
-    if (!directory) continue;
+        ? 27017
+        : Number(/^mongodb-test-(\d+)$/.exec(name)?.[1]);
+    if (!Number.isInteger(port) || port < 1024 || port > 65535) continue;
+    const { configPath, statePath } = pathsForPort(port);
     try {
-      const state = JSON.parse(
-        fs.readFileSync(path.join(directory, 'instance.json'), 'utf8')
-      );
-      const config = JSON.parse(
-        fs.readFileSync(path.join(directory, 'mongod.cfg'), 'utf8')
-      );
+      const state = JSON.parse(fs.readFileSync(statePath, 'utf8'));
+      const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
       if (
-        path.resolve(state.projectRoot) === root &&
-        path.resolve(state.configPath) === path.join(directory, 'mongod.cfg') &&
-        config.net.bindIp === '127.0.0.1'
+        state.projectRoot === root &&
+        state.configPath === configPath &&
+        config.net.bindIp === '127.0.0.1' &&
+        config.net.port === port
       )
         candidates.push({
-          port: config.net.port,
-          time: fs.statSync(path.join(directory, 'instance.json')).mtimeMs,
+          port,
+          time: fs.statSync(statePath).mtimeMs,
         });
     } catch {
       /* Incomplete or unrelated ownership records are never adopted. */
     }
   }
-  return String(candidates.sort((a, b) => b.time - a.time)[0]?.port ?? 27017);
+  const configFile = path.join(root, 'backend/.env');
+  const configuredUri =
+    source.MONGODB_URI ??
+    (fs.existsSync(configFile)
+      ? backendRequire('dotenv').parse(fs.readFileSync(configFile)).MONGODB_URI
+      : undefined);
+  const configuredPort =
+    /^mongodb:\/\/(?:127\.0\.0\.1|localhost):(\d+)\/hostelfix\?replicaSet=rs0$/.exec(
+      configuredUri
+    )?.[1];
+  return String(
+    candidates.sort((a, b) => b.time - a.time)[0]?.port ??
+      configuredPort ??
+      27017
+  );
 }
 function configuration(source = process.env) {
-  const port = localPort(source);
-  if (!/^\d+$/.test(port) || Number(port) < 1024 || Number(port) > 65535)
+  const selectedPort = localPort(source);
+  if (
+    !/^\d+$/.test(selectedPort) ||
+    Number(selectedPort) < 1024 ||
+    Number(selectedPort) > 65535
+  )
     throw new Error('Invalid project MongoDB port.');
-  process.env.HOSTELFIX_TEST_PORT = String(Number(port));
+  const port = String(Number(selectedPort));
+  process.env.HOSTELFIX_TEST_PORT = port;
   const { loadEnv } = backendRequire('./src/config/env');
   const config = loadEnv({ source });
   const envFile = path.join(root, 'backend/.env');

@@ -8,7 +8,6 @@ export default async function setup() {
     {
       cwd: process.cwd(),
       env: process.env,
-      windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
     }
   );

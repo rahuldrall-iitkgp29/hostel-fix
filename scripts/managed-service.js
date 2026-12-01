@@ -46,15 +46,14 @@ async function main() {
     const frontendRequire = createRequire(
       path.join(root, 'frontend/package.json')
     );
-    // Use the same native server/router as next dev/start, with its own graceful
-    // cleanup. IPC lets the supervisor request that cleanup on Windows too.
+    // Use Next's native server and request its graceful cleanup over IPC.
     const { startServer } = frontendRequire(
       'next/dist/server/lib/start-server'
     );
     await startServer({
       dir: path.join(root, 'frontend'),
       port: Number(process.env.HOSTELFIX_FRONTEND_PORT),
-      hostname: 'localhost',
+      hostname: '127.0.0.1',
       isDev: process.env.HOSTELFIX_FRONTEND_MODE === 'dev',
       allowRetry: false,
     });

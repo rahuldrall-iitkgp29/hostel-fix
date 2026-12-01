@@ -7,9 +7,10 @@ Logout invalidates pending responses and broadcasts to other same-origin tabs.
 
 ## Install and develop
 
-Run `npm.cmd ci` from this directory and install root/backend dependencies separately.
+Use the Ubuntu and Node setup in the root README. From `frontend/`, run `npm ci`.
+The root/backend dependency install is separate. [Root README](../../README.md)
 For local development set `NEXT_PUBLIC_API_BASE_URL=http://localhost:5000/api/v1` in
-`frontend/.env.local` and start `npm.cmd run dev`. Backend CORS must allow the exact
+`frontend/.env.local` and start `npm run dev`. Backend CORS must allow the exact
 frontend origin. Keep secrets out of `NEXT_PUBLIC_*` variables.
 
 Production/type-generation checks require an explicit HTTPS API base ending in
@@ -38,21 +39,20 @@ triggers a coordinated refresh.
 
 ## Checks
 
-Run `npm.cmd test`, `npm.cmd run lint`, `npm.cmd run typecheck`,
-`npm.cmd run format:check`, and `npm.cmd run build`. Set a valid non-secret HTTPS
+Run `npm test`, `npm run lint`, `npm run typecheck`,
+`npm run format:check`, and `npm run build`. Set a valid non-secret HTTPS
 `NEXT_PUBLIC_API_BASE_URL` for type checking and production builds.
 
-`npm.cmd run test:browser` uses Playwright with isolated backend fixture accounts
-and real HTTP/database behavior. It starts the frontend on 3100 and backend on 5100;
-existing listeners are never reused or terminated. The default browser is Playwright
-Chromium; installed Edge can be selected with `PLAYWRIGHT_CHANNEL=msedge`.
-Start the project-owned MongoDB first. Set `HOSTELFIX_TEST_PORT=27018` consistently
-when the default MongoDB port belongs to another instance.
+`npm run test:browser` uses Playwright's headless Chromium and isolated backend
+fixtures. Run `npx playwright install --with-deps chromium` from `frontend/`
+and start the project-owned MongoDB from the root first. Playwright starts the
+frontend on 3100 and backend on 5100. It refuses occupied ports. Export the
+chosen `HOSTELFIX_TEST_PORT` if MongoDB runs on an alternate port.
 
 Browser coverage includes photo reporting/editing, private viewing across authorized
 roles, priority/triage/assignment, resolution/closure/feedback, simultaneous tab refresh
 and logout, upload/deletion coordination, conflicts, unauthorized reads, and paginated
-history. See the root temporary [analysis.md](../../analysis.md) for exact run results.
+history.
 
 P1 notifications, duplicate linking, escalations, management writes and analytics are
 outside the P0 implementation and remain deferred. Deployment requires validated

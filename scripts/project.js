@@ -11,7 +11,6 @@ async function runPackage(script, frontend, args = []) {
     const child = spawn(invocation.command, invocation.args, {
       env,
       stdio: 'inherit',
-      windowsHide: true,
     });
     child.once('error', reject);
     child.once('exit', (code) =>

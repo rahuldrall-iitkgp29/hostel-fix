@@ -3,10 +3,8 @@ const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 const { MongoClient, MongoNetworkError } = require('mongodb');
 const {
-  SetupError,
   ensure,
   projectRoot,
-  expectedUris,
   member,
   loadLocalUris,
   validateReplicaConfig,
@@ -18,7 +16,6 @@ const options = {
   connectTimeoutMS: 5000,
   socketTimeoutMS: 10000,
 };
-const action = process.argv[2];
 
 async function verifyDatabases() {
   // Validate both targets BEFORE opening either connection. No URI is printed.
@@ -114,13 +111,13 @@ async function verifyDatabases() {
     const { loadEnv } = require(
       path.join(projectRoot, 'backend/src/config/env')
     );
-    const applicationConfig = loadEnv({ source: {} });
+    const applicationConfig = loadEnv();
     ensure(
-      applicationConfig.MONGODB_URI === expectedUris.MONGODB_URI,
+      applicationConfig.MONGODB_URI === uris.MONGODB_URI,
       'Application configuration did not read the local development URI.'
     );
     console.log(
-      'PASS: existing application loadEnv reads the local development URI without exposing configuration values.'
+      'PASS: application configuration uses the verified local development URI.'
     );
   } finally {
     try {
@@ -143,10 +140,10 @@ async function verifyDatabases() {
   }
 }
 
-async function main() {
+async function runAdmin(action) {
   ensure(
     ['init', 'status', 'stop', 'verify'].includes(action),
-    'Use the documented PowerShell management scripts.'
+    'Unknown MongoDB administrative action.'
   );
   // Direct connection is essential before rs0 exists; the address is fixed and local.
   const client = new MongoClient(
@@ -179,6 +176,12 @@ async function main() {
       }
     }
     if (action === 'stop') {
+      try {
+        const { config } = await admin.command({ replSetGetConfig: 1 });
+        validateReplicaConfig(config);
+      } catch (error) {
+        if (error.code !== 94) throw error;
+      }
       try {
         await admin.command({ shutdown: 1, timeoutSecs: 10 });
       } catch (error) {
@@ -215,11 +218,4 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  const message =
-    error instanceof SetupError
-      ? error.message
-      : 'Operation failed. Confirm the local server is running and inspect .local/mongodb-logs/mongod.log; no reset was attempted.';
-  console.error(`Local MongoDB ${action || 'command'}: ${message}`);
-  process.exitCode = 1;
-});
+module.exports = { runAdmin };

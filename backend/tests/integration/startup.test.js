@@ -27,7 +27,6 @@ function runEntry(env) {
     const child = spawn(process.execPath, ['src/server.js'], {
       cwd: backendDir,
       env,
-      windowsHide: true,
     });
     let stdout = '';
     let stderr = '';
@@ -67,7 +66,7 @@ test('fresh app/server imports neither load .env nor open a listener', () => {
     process.stdout.write('imported');
   `,
     ],
-    { cwd: backendDir, encoding: 'utf8', timeout: 5000, windowsHide: true }
+    { cwd: backendDir, encoding: 'utf8', timeout: 5000 }
   );
   expect(result.error).toBeUndefined();
   expect(result.status).toBe(0);
@@ -111,7 +110,7 @@ test('CLI fails fast on missing configuration and emits no raw input/stack', asy
 
 test('CLI handles an occupied port safely', async () => {
   const testUri = await verifyLocalTestServer();
-  // Use the same wildcard bind as the CLI; Windows can separately bind IPv4/IPv6.
+  // Match the CLI wildcard bind.
   const server = await startServer({ config: quietConfig, ...dependencies() });
   try {
     const result = await runEntry(

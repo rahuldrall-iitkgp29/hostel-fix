@@ -32,7 +32,7 @@ async function main(action = process.argv[2] || 'seed') {
         reset: action === 'reset',
       });
       console.log(JSON.stringify(result.result, null, 2));
-      console.log('Development logins: DEMO.md (local only).');
+      console.log('Development logins are in .local/demo/DEMO.md.');
     } else {
       const models = createModels(database.connection);
       const owner = await localOwner(database, { create: false });
@@ -75,7 +75,7 @@ async function main(action = process.argv[2] || 'seed') {
           passwords,
           await summary(models, owner)
         );
-        console.log('Development logins: DEMO.md (local only).');
+        console.log('Development logins are in .local/demo/DEMO.md.');
       } else throw new Error('Unknown demo command.');
     }
   } finally {

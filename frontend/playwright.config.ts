@@ -10,13 +10,13 @@ export default defineConfig({
     baseURL: 'http://localhost:3100',
     headless: true,
     trace: 'retain-on-failure',
-    channel: process.env.PLAYWRIGHT_CHANNEL,
   },
   webServer: {
-    command: 'npm run dev -- --port 3100',
+    command: 'npm run dev -- --hostname 127.0.0.1 --port 3100',
     url: 'http://localhost:3100',
     reuseExistingServer: false,
     timeout: 120_000,
+    gracefulShutdown: { signal: 'SIGTERM', timeout: 8000 },
     env: { NEXT_PUBLIC_API_BASE_URL: 'http://localhost:5100/api/v1' },
   },
 });

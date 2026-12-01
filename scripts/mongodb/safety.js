@@ -1,30 +1,11 @@
 const fs = require('node:fs');
 const path = require('node:path');
-const { createRequire } = require('node:module');
-
-const projectRoot = path.resolve(__dirname, '../..');
-const backendRequire = createRequire(
-  path.join(projectRoot, 'backend/package.json')
-);
-const { parse } = backendRequire('dotenv');
-const { TEST_PORT } = backendRequire('./src/config/testDatabase');
-const localDirectory =
-  TEST_PORT === '27017' ? '.local' : `.local/mongodb-test-${TEST_PORT}`;
-const dataDirectory = path.join(projectRoot, localDirectory, 'mongodb-data');
-const configPath = path.join(
-  projectRoot,
-  localDirectory,
-  'mongodb-runtime/mongod.cfg'
-);
-const statePath = path.join(
-  projectRoot,
-  localDirectory,
-  'mongodb-runtime/instance.json'
-);
-const executable = path.join(
-  projectRoot,
-  'tools/mongodb/mongodb-win32-x86_64-windows-8.0.34/bin/mongod.exe'
-);
+const { parse } = require('dotenv');
+const { TEST_PORT } = require('../../backend/src/config/testDatabase');
+const { projectRoot, executable, pathsForPort } = require('./paths');
+const { assertProcess, ownsListener } = require('./linux-process');
+const { dataDirectory, configPath, statePath, logPath } =
+  pathsForPort(TEST_PORT);
 const member = `127.0.0.1:${TEST_PORT}`;
 const expectedUris = Object.freeze({
   MONGODB_URI: `mongodb://${member}/hostelfix?replicaSet=rs0`,
@@ -35,9 +16,6 @@ class SetupError extends Error {}
 function ensure(condition, message) {
   if (!condition) throw new SetupError(message);
 }
-const samePath = (left, right) =>
-  typeof left === 'string' &&
-  path.resolve(left).toLowerCase() === path.resolve(right).toLowerCase();
 
 function validateUris(values) {
   for (const key of Object.keys(expectedUris)) {
@@ -54,41 +32,63 @@ function validateUris(values) {
 
 function loadLocalUris(source = process.env) {
   const envFile = path.join(projectRoot, 'backend/.env');
-  ensure(
-    fs.existsSync(envFile),
-    'backend/.env is missing. Configure the two local database URIs from README.'
-  );
-  const file = parse(fs.readFileSync(envFile));
+  const file = fs.existsSync(envFile) ? parse(fs.readFileSync(envFile)) : {};
   const values = {};
   for (const key of Object.keys(expectedUris))
     values[key] = source[key] === undefined ? file[key] : source[key];
   return validateUris(values);
 }
 
-function validateOwnership(state, parsed, serverStatus) {
+function validateState(state) {
   ensure(
-    samePath(state.projectRoot, projectRoot) &&
-      samePath(state.executable, executable) &&
-      samePath(state.configPath, configPath),
+    state?.projectRoot === projectRoot &&
+      state.executable === executable &&
+      state.configPath === configPath &&
+      Number.isSafeInteger(state.pid) &&
+      state.pid > 0 &&
+      typeof state.start === 'string' &&
+      /^\d+$/.test(state.start) &&
+      typeof state.bootId === 'string' &&
+      /^[a-f\d-]{36}$/.test(state.bootId),
     'Ownership record does not belong to this checkout.'
   );
+}
+
+function readOwnership() {
+  let entry;
+  try {
+    entry = fs.lstatSync(statePath);
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  }
   ensure(
-    Number.isInteger(state.pid) && serverStatus.pid === state.pid,
+    entry.isFile() && fs.realpathSync(statePath) === statePath,
+    'MongoDB ownership record must be a regular file inside this checkout.'
+  );
+  const state = JSON.parse(fs.readFileSync(statePath, 'utf8'));
+  validateState(state);
+  return state;
+}
+
+function validateOwnership(state, parsed, serverStatus) {
+  validateState(state);
+  ensure(
+    serverStatus.pid === state.pid,
     'MongoDB PID does not match the project ownership record.'
   );
   ensure(
-    samePath(parsed.storage?.dbPath, dataDirectory),
+    parsed.storage?.dbPath === dataDirectory,
     'MongoDB data directory does not belong to this checkout.'
   );
   ensure(
-    samePath(
-      parsed.systemLog?.path,
-      path.join(projectRoot, localDirectory, 'mongodb-logs/mongod.log')
-    ),
+    parsed.systemLog?.path === logPath,
     'MongoDB log path does not belong to this checkout.'
   );
   ensure(
-    parsed.net?.bindIp === '127.0.0.1' && parsed.net.port === Number(TEST_PORT),
+    parsed.net?.bindIp === '127.0.0.1' &&
+      parsed.net.port === Number(TEST_PORT) &&
+      parsed.net.unixDomainSocket?.enabled === false,
     'MongoDB is not bound exclusively to the configured loopback endpoint.'
   );
   // getCmdLineOpts reports --replSet as replSet, and YAML as replSetName.
@@ -111,12 +111,14 @@ function validateReplicaConfig(config) {
 }
 
 async function verifyServer(client, { primary = true } = {}) {
+  const state = readOwnership();
+  ensure(state, 'Project ownership record is missing. Run npm run db:start.');
+  for (const file of [executable, configPath, dataDirectory, logPath])
+    ensure(fs.realpathSync(file) === file, 'Unexpected MongoDB path.');
+  assertProcess(state, configPath);
   ensure(
-    fs.existsSync(statePath),
-    'Project ownership record is missing; use the PowerShell start script.'
-  );
-  const state = JSON.parse(
-    fs.readFileSync(statePath, 'utf8').replace(/^\uFEFF/, '')
+    ownsListener(state, TEST_PORT),
+    'The project does not own the MongoDB listener.'
   );
   const admin = client.db('admin');
   const [{ parsed }, serverStatus] = await Promise.all([
@@ -130,7 +132,7 @@ async function verifyServer(client, { primary = true } = {}) {
     const hello = await admin.command({ hello: 1 });
     ensure(
       hello.setName === 'rs0' && hello.isWritablePrimary === true,
-      'rs0 PRIMARY is not available. Run init-replica-set.ps1 or inspect local logs.'
+      `rs0 PRIMARY is not available. Run npm run db:init or inspect ${logPath}.`
     );
   }
   return { parsed, serverStatus };
@@ -148,6 +150,7 @@ module.exports = {
   member,
   validateUris,
   loadLocalUris,
+  readOwnership,
   validateOwnership,
   validateReplicaConfig,
   verifyServer,

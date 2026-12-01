@@ -125,7 +125,7 @@ deliberately when implementing their services.
 
 ## Index deployment and tests
 
-`npm.cmd run db:ensure-indexes` uses the normal validated application configuration,
+`npm run db:ensure-indexes` uses the normal validated application configuration,
 connects, ensures all twelve models' declared indexes, and disconnects. It adds
 indexes and never calls `syncIndexes` or drops collections/indexes. Production
 still disables `autoIndex`. Check the target configuration before deploying.

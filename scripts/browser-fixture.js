@@ -33,6 +33,7 @@ async function main() {
   };
   const server = await startServer({
     config,
+    host: '127.0.0.1',
     database: fixture.database,
     storage: createStorage(config),
   });

@@ -1,82 +1,86 @@
 # HostelFix
 
 Hostel maintenance reporting with an Express/Mongoose API and a Next.js frontend.
-The product/API contracts are in [prd.md](prd.md). Frontend documentation is in
-[frontend/docs-frontend/README.md](frontend/docs-frontend/README.md). The temporary
-implementation verification report is [analysis.md](analysis.md).
+The product and API requirements are in the PRD. The frontend guide covers browser
+tests and API configuration. [PRD](prd.md) · [Frontend guide](frontend/docs-frontend/README.md)
 
 ## Runtime and installation
 
-Node.js 24 LTS is the verified runtime. The packages retain their declared engine
-requirements; older supported runtimes have not been separately validated in this
-implementation pass. Root/backend and frontend have separate npm lockfiles.
+The local toolchain targets Ubuntu 24.04 and 26.04 LTS on x86_64. GitHub Actions
+uses Ubuntu 24.04. Use Node.js 24.14.0 and its bundled npm 11.9.0. The repository
+pins Node in `.nvmrc`. Install Git, Bash, curl, tar, util-linux (for `flock`),
+and the standard Ubuntu runtime libraries.
 
-```powershell
-npm.cmd ci
-npm.cmd ci --prefix frontend
+```bash
+nvm install
+nvm use
+npm ci
+npm ci --prefix frontend
+npm exec --prefix frontend -- playwright install --with-deps chromium
 ```
 
-The root npm workspace contains only `backend`; the root command interface also
-orchestrates the separate frontend package. `formidable` is an explicit backend
-production dependency. Run all commands below from the repository root.
+The root lockfile covers the `backend` workspace. The frontend has its own
+lockfile. The Playwright install can prompt for sudo to install Ubuntu system
+packages. Run the following commands from the repository root.
 
 ## Local setup
 
-Only copy examples when the destination does not exist; preserve existing configuration.
-Configure `backend/.env` using `backend/.env.example` and set:
-
-- `NODE_ENV=development` explicitly.
-- `MONGODB_URI=mongodb://127.0.0.1:27018/hostelfix?replicaSet=rs0`
-- `TEST_MONGODB_URI=mongodb://127.0.0.1:27018/hostelfix_test?replicaSet=rs0`
-- A private, randomly generated JWT secret with at least 32 bytes.
-- An absolute upload directory, `CORS_ORIGIN=http://localhost:3000`, and
-  `COOKIE_SECURE=false` for local HTTP development only.
-
-Use `frontend/.env.local` for the public, non-secret local API URL:
-`NEXT_PUBLIC_API_BASE_URL=http://localhost:5000/api/v1`.
-Keep localhost naming consistent with the backend CORS origin.
-
-This checkout uses its owned MongoDB on **27018**, because 27017 belongs to an
-unrelated instance. Root commands reuse the existing ownership configuration;
-they never infer ownership from an occupied port. On a fresh checkout select a
-free port explicitly. Environment files are preserved.
-
-Portable MongoDB is managed through the root commands and existing Windows scripts:
-
-```powershell
-$env:HOSTELFIX_TEST_PORT='27018'
-npm.cmd run db:install
-npm.cmd run db:start
-npm.cmd run seed
-npm.cmd run dev
-# In another terminal:
-npm.cmd run status
-npm.cmd run health
-npm.cmd run stop
+```bash
+(umask 077
+ [[ -e backend/.env ]] || cp backend/.env.example backend/.env
+ [[ -e frontend/.env.local ]] || cp frontend/.env.example frontend/.env.local)
+mkdir -p -m 700 .local/uploads
 ```
 
-The portable MongoDB instance is loopback-only, unauthenticated development/test
-infrastructure. It is not a production database. The scripts verify process identity,
-configuration, paths, and replica membership before management or test writes.
+In `backend/.env`, set `JWT_SECRET` to a private random value of at least 32
+bytes. You can generate it locally with
+`node -p "require('node:crypto').randomBytes(32).toString('hex')"`.
+Set `UPLOAD_DIR` to the absolute path printed by `realpath .local/uploads`.
+The example sets development mode, the local replica-set URIs, the frontend
+origin `http://localhost:3000`, and HTTP cookies for development.
+`frontend/.env.local` points to `http://localhost:5000/api/v1`. Use
+`localhost` consistently for browser access.
+
+```bash
+npm run db:install
+npm run db:start
+npm run seed
+npm run dev
+```
+
+Open `http://localhost:3000/login`. Generated login details are in
+`.local/demo/DEMO.md`. Use a second terminal to inspect or stop the services.
+
+```bash
+npm run status
+npm run health
+npm run stop
+```
+
+The installer verifies the official MongoDB 8.0.34 Linux archive against a
+pinned SHA-256 and places it under `tools/mongodb/`. It uses the Ubuntu 24.04
+build. The project runs its own loopback-only `rs0` for development and tests.
+MongoDB data, logs, and process ownership are stored under `.local/`.
+Use `.local/mongodb-logs/mongod.log` for the default port.
 
 ### A port conflict with another MongoDB instance
 
-Never terminate, claim, reset, or modify an unrelated instance. Select a free port
-explicitly for a separate owned test replica set:
+The default port is 27017. If another service uses it, select a free port such
+as 27018. Change both MongoDB URIs in `backend/.env` to use that port, and
+export it in every terminal that runs tests or project commands.
 
-```powershell
-$env:HOSTELFIX_TEST_PORT='27018'
-npm.cmd run db:start
-npm.cmd run db:status
-npm.cmd test
-npm.cmd run db:stop
+```bash
+export HOSTELFIX_TEST_PORT=27018
+npm run db:start
+npm run db:status
+npm test
+npm run db:stop
 ```
 
-Alternate-port infrastructure uses `.local/mongodb-test-<port>/` and retains all
-ownership/loopback/replica-set guards. Tests use only the corresponding
-`hostelfix_test` database; arbitrary database URI overrides remain forbidden.
-Use the same `HOSTELFIX_TEST_PORT` for start, tests, browser checks, and stop.
-No application environment file is overwritten by selecting a test port.
+The alternate port stores its data and ownership metadata in
+`.local/mongodb-test-<port>/`, with logs in its `mongodb-logs/` directory.
+Tests write only to the verified `hostelfix_test` database on the chosen
+port. Management aborts when an unrelated listener owns that port.
 
 ## Working P0 features
 
@@ -103,53 +107,48 @@ database afterward only if it started it. Configure backend development environm
 values first. Package-level backend tests still require the owned database to be
 running. Infrastructure failures fail the command; they are not reported as skips.
 
-Stop the managed application with `npm.cmd run stop` before root or browser test
+Stop the managed application with `npm run stop` before root or browser test
 runs, then restart it afterward. Next.js permits one development server per
 frontend checkout, so the test server on 3100 cannot share that lock with an
 application server on 3000.
 
-| Location      | Command                                        | Purpose                                                                                                       |
-| ------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| Root          | `npm.cmd test`                                 | Backend, frontend and browser suites, with owned database management.                                         |
-| Root          | `npm.cmd run backend:test -- tests/unit`       | Backend unit suite through the root interface.                                                                |
-| Root          | `npm.cmd run test:coverage`                    | Backend V8 coverage plus frontend and browser suites.                                                         |
-| Root          | `npm.cmd run build --workspace backend`        | Syntax-check interpreted backend JavaScript; no bundle is needed.                                             |
-| Root          | `npm.cmd run verify:production`                | Fresh production-only installation outside the checkout, startup and health probes against the owned test DB. |
-| Root          | `npm.cmd run format:check`                     | Repository formatting.                                                                                        |
-| Root          | `npm.cmd run format:check --workspace backend` | Backend formatting.                                                                                           |
-| Frontend      | `npm.cmd test`                                 | Frontend unit/contract/session regression tests.                                                              |
-| Frontend      | `npm.cmd run lint`                             | ESLint with zero permitted warnings.                                                                          |
-| Frontend      | `npm.cmd run typecheck`                        | Next route generation and TypeScript.                                                                         |
-| Frontend      | `npm.cmd run build`                            | Production build; requires an explicit HTTPS API URL.                                                         |
-| Frontend      | `npm.cmd run format:check`                     | Frontend formatting.                                                                                          |
-| Frontend      | `npm.cmd run test:browser`                     | Real browser flows using unique owned test accounts and exact-ID cleanup.                                     |
-| Both packages | `npm.cmd audit`                                | Complete dependency audit, including development tools.                                                       |
+| Location      | Command                                    | Purpose                                                                                                       |
+| ------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------- |
+| Root          | `npm test`                                 | Backend, frontend and browser suites, with owned database management.                                         |
+| Root          | `npm run backend:test -- tests/unit`       | Backend unit suite through the root interface.                                                                |
+| Root          | `npm run test:coverage`                    | Backend V8 coverage plus frontend and browser suites.                                                         |
+| Root          | `npm run build --workspace backend`        | Syntax-check interpreted backend JavaScript; no bundle is needed.                                             |
+| Root          | `npm run verify:production`                | Fresh production-only installation outside the checkout, startup and health probes against the owned test DB. |
+| Root          | `npm run format:check`                     | Repository formatting.                                                                                        |
+| Root          | `npm run format:check --workspace backend` | Backend formatting.                                                                                           |
+| Frontend      | `npm test`                                 | Frontend unit/contract/session regression tests.                                                              |
+| Frontend      | `npm run lint`                             | ESLint with zero permitted warnings.                                                                          |
+| Frontend      | `npm run typecheck`                        | Next route generation and TypeScript.                                                                         |
+| Frontend      | `npm run build`                            | Production build; requires an explicit HTTPS API URL.                                                         |
+| Frontend      | `npm run format:check`                     | Frontend formatting.                                                                                          |
+| Frontend      | `npm run test:browser`                     | Real browser flows using unique owned test accounts and exact-ID cleanup.                                     |
+| Both packages | `npm audit`                                | Complete dependency audit, including development tools.                                                       |
 
-Type generation uses Next's production configuration phase. Set a valid non-secret
-HTTPS API URL for type/build checks, for example:
+Type generation and production builds require an HTTPS API URL. The following
+placeholder is suitable for local build verification.
 
-```powershell
-$env:NEXT_PUBLIC_API_BASE_URL='https://api.hostelfix.example/api/v1'
-npm.cmd run typecheck --prefix frontend
-npm.cmd run build --prefix frontend
+```bash
+NEXT_PUBLIC_API_BASE_URL=https://api.hostelfix.example/api/v1 npm run frontend:typecheck
+NEXT_PUBLIC_API_BASE_URL=https://api.hostelfix.example/api/v1 npm run build
 ```
 
-The example domain validates configuration; it is not a provisioned endpoint.
-Browser tests run their own frontend on 3100 and backend on 5100, explicitly use a
-local API URL, and refuse occupied ports. On Windows with installed Edge:
+Playwright runs headless Chromium against a frontend on 3100 and API on 5100.
+It refuses occupied ports and cleans its isolated test data by ID. To check the
+replica set or run the browser suite independently, start MongoDB first.
 
-```powershell
-$env:PLAYWRIGHT_CHANNEL='msedge'
-npm.cmd run test:browser --prefix frontend
+```bash
+node scripts/mongodb/test-safety.js
+node scripts/database.js verify
+npm run test:browser --prefix frontend
 ```
 
-Alternatively install Playwright Chromium with `npx playwright install chromium`
-from `frontend/` and leave `PLAYWRIGHT_CHANNEL` unset. Test accounts and generated
-files are temporary; no demo or development records are reset.
-
-GitHub Actions in `.github/workflows/ci.yml` runs owned MongoDB, backend/frontend
-checks, builds, browser regressions, and production-only installation on Windows.
-The workflow is configured locally; a remote Actions run requires pushing the branch.
+GitHub Actions runs the same replica-set checks, test suites, build, seed
+verification, lifecycle checks, and production-only API smoke test on Ubuntu.
 
 ## Production deployment
 
@@ -163,20 +162,26 @@ The workflow is configured locally; a remote Actions run requires pushing the br
 4. Set `TRUST_PROXY` only to actual proxy IPs/CIDRs or the narrowly applicable
    `loopback` value. Empty trusts no proxy. Booleans, hop counts and catch-all networks
    are rejected. Verify forwarded client IPs through the actual proxy.
-5. Run `npm.cmd run db:ensure-indexes` against the intended deployment configuration.
+5. Run `npm run db:ensure-indexes` against the intended deployment configuration.
    Production disables auto-index creation and refuses startup when declared indexes
    are missing or have incompatible uniqueness/TTL/partial-filter options. The migration
    adds indexes; it does not drop unrelated indexes.
 6. Build the frontend with its real HTTPS `NEXT_PUBLIC_API_BASE_URL`. This value is
    bundled into browser assets: changing it requires a rebuild. Missing production
    configuration cannot silently fall back to localhost.
-7. Install backend production dependencies with `npm.cmd ci --omit=dev` at root
-   and frontend production dependencies with `npm.cmd ci --omit=dev --prefix frontend`
-   after building. Root `npm.cmd start` starts both services under production backend
+7. Install backend production dependencies with `npm ci --omit=dev` at root
+   and frontend production dependencies with `npm ci --omit=dev --prefix frontend`
+   after building. Root `npm start` starts both services under production backend
    configuration and leaves external MongoDB management to the deployment. Check both
    `/api/v1/health` and `/api/v1/health/ready`.
 8. Verify real HTTPS/cookie behavior, monitoring, backup restoration and rollback in
    staging before routing production traffic.
+
+On an Ubuntu VM, run the API and Next.js as a non-root service user under
+systemd. Set the services' working directories and environments, give that user
+write access to a private durable directory such as `/var/lib/hostelfix/uploads`,
+and put a TLS reverse proxy in front of the services. Keep the production
+database and services under the deployment's process manager.
 
 Current rate limiting is in memory. Deploy a single API process unless shared rate
 state is provided. Multiple API instances also require shared durable upload storage.
@@ -190,7 +195,7 @@ credentials, real domains/cookies, load capacity or backup recovery.
 
 ## Demo data
 
-`npm.cmd run seed` creates 3 demo hostels, 12 wings (`Block` records), 48 rooms,
+`npm run seed` creates 3 demo hostels, 12 wings (`Block` records), 48 rooms,
 84 students (7 per wing), 2 admins scoped to all demo hostels, and 15 staff
 (3 each for ELECTRICAL, PLUMBING, FURNITURE, CIVIL and CLEANING). All accounts use
 the application's password hashing and authorization conventions. The 84 initial
@@ -200,8 +205,8 @@ the preceding 84 days: 45 CLOSED, 22 RESOLVED, 8 ASSIGNED, 7 IN_PROGRESS,
 Every staff member has one open job and resolved history. Dashboards query these
 records through the real scoped APIs.
 
-Generated credentials and all account emails are in local-only [DEMO.md](DEMO.md)
-and `.local/demo/credentials.json`, both ignored by Git. Sign in at
+Generated credentials and account emails are in `.local/demo/DEMO.md` and
+`.local/demo/credentials.json`, both ignored by Git. Sign in at
 `http://localhost:3000/login`. Passwords persist across resets unless overridden
 with `HOSTELFIX_DEMO_STUDENT_PASSWORD`, `HOSTELFIX_DEMO_STAFF_PASSWORD`,
 `HOSTELFIX_DEMO_ADMIN_PASSWORD` or `HOSTELFIX_DEMO_ENROLLMENT_PASSWORD` before
@@ -220,8 +225,7 @@ for isolated, marked backend test fixtures.
 
 ## Root commands
 
-`npm.cmd` works in PowerShell without changing execution policy. `npm` is
-equivalent where the shell permits it. The orchestrator uses Node process handles,
+The orchestrator uses Node process handles,
 PID metadata and an authenticated loopback control endpoint under
 `.local/project-runtime/`. A second start reuses its supervisor and children.
 Startup failures stop owned children; unrelated listeners are never adopted.
@@ -252,7 +256,7 @@ embedded at build time.
 | `frontend:dev`, `frontend:start`, `frontend:stop`        | Managed frontend lifecycle                                                                           |
 | `frontend:build`, `frontend:test`                        | Production build, frontend tests                                                                     |
 | `frontend:lint`, `frontend:typecheck`, `frontend:format` | ESLint, types, formatting                                                                            |
-| `db:install`, `db:start`, `db:stop`                      | Existing portable Windows MongoDB manager                                                            |
+| `db:install`, `db:start`, `db:stop`                      | Install and manage the checkout-owned Ubuntu MongoDB instance                                        |
 | `db:status`, `db:health`, `db:init`                      | Ownership/status, ping, idempotent rs0 setup                                                         |
 | `db:ensure-indexes`                                      | Existing deployment index migration; verify target configuration first                               |
 | `db:seed`                                                | Alias of `seed`                                                                                      |
@@ -263,19 +267,20 @@ embedded at build time.
 | `verify:production`                                      | Fresh backend production-only install/startup smoke test                                             |
 | `format`, `format:check`                                 | Repository formatting write/check                                                                    |
 
-No existing MongoDB backup/restore infrastructure or `mongodump`/`mongorestore`
-installation was found, so backup/restore commands are not advertised. Provision
-and validate real database tools/backups separately before production deployment.
-The portable database manager is Windows-only; package tools and Node orchestration
-use portable invocation, but other operating systems need their own owned database
-adapter. Tests currently enforce the existing project ownership mechanism.
+To move retained data from an old checkout, use MongoDB Database Tools for a
+logical backup and restore. Back up the private upload directory at the same
+point and preserve storage-key filenames. Restore into an isolated replica set
+and verify counts, indexes and attachments before cutover. Generate fresh
+Ubuntu runtime metadata. Demo ownership is tied to the original checkout path,
+so regenerate disposable demo data on a fresh instance.
 
 ## MongoDB structure and read-only exploration
 
-Connect to the verified port shown by `db:status`:
+Install `mongosh` separately if you want to inspect the data. Use the verified
+port shown by `npm run db:status`.
 
-```powershell
-mongosh "mongodb://127.0.0.1:27018/hostelfix?replicaSet=rs0"
+```bash
+mongosh "mongodb://127.0.0.1:27017/hostelfix?replicaSet=rs0"
 ```
 
 ```javascript

@@ -31,20 +31,16 @@ async function main() {
       path.join(directory, 'backend', name),
       { recursive: true }
     );
-  const command = process.platform === 'win32' ? 'cmd.exe' : 'npm';
-  const args =
-    process.platform === 'win32'
-      ? ['/d', '/s', '/c', 'npm.cmd ci --omit=dev --no-audit']
-      : ['ci', '--omit=dev', '--no-audit'];
-  const install = spawnSync(command, args, {
+  const install = spawnSync('npm', ['ci', '--omit=dev', '--no-audit'], {
     cwd: directory,
     encoding: 'utf8',
-    windowsHide: true,
     timeout: 240_000,
   });
   if (install.status !== 0)
     throw new Error(
-      install.stderr || 'Production-only dependency installation failed.'
+      install.error?.message ||
+        install.stderr ||
+        'Production-only dependency installation failed.'
     );
   const { createRequire } = require('node:module');
   const requireInstalled = createRequire(

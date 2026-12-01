@@ -32,7 +32,6 @@ async function main() {
     const child = spawn(process.execPath, [cli, 'run', command], {
       cwd: root,
       env,
-      windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let output = '';
@@ -66,7 +65,7 @@ async function main() {
   }
   let sentinel;
   try {
-    await command('db:start');
+    await Promise.all([command('db:start'), command('db:start')]);
     await command('db:health');
     const foreground = launch('dev');
     const initial = await ready(foreground);
@@ -97,6 +96,18 @@ async function main() {
     await foreground.done;
     assert.equal(await supervisor.contact('status'), null);
     assert.equal((await database.inspect(settings)).running, false);
+    sentinel = net.createServer((socket) =>
+      socket.end('unrelated MongoDB-port sentinel')
+    );
+    await new Promise((resolve, reject) => {
+      sentinel.once('error', reject);
+      sentinel.listen(settings.mongoPort, '127.0.0.1', resolve);
+    });
+    await command('db:start', 1);
+    await command('db:stop', 1);
+    assert.equal(sentinel.listening, true);
+    await new Promise((resolve) => sentinel.close(resolve));
+    sentinel = null;
     await command('db:start');
     // A listener started by this verifier must neither be adopted nor terminated.
     sentinel = net.createServer((socket) => socket.end('unrelated sentinel'));
@@ -111,10 +122,17 @@ async function main() {
     await new Promise((resolve) => sentinel.close(resolve));
     sentinel = null;
     const configured = launch('start');
-    await ready(configured);
+    const configuredState = await ready(configured);
+    assert.equal(configuredState.database.startedBySupervisor, false);
     await command('health');
-    await command('stop');
-    await configured.done;
+    process.kill(configuredState.pid, 'SIGTERM');
+    const interrupted = await configured.done;
+    assert.equal(interrupted.code, 0, interrupted.output);
+    assert.equal(await supervisor.contact('status'), null);
+    assert.equal((await database.inspect(settings)).running, true);
+    console.log(
+      'PASS: SIGTERM stopped the application and retained the pre-existing project database.'
+    );
     const productionFrontend = launch('frontend:start');
     const productionState = await ready(productionFrontend, ['frontend']);
     assert.equal(

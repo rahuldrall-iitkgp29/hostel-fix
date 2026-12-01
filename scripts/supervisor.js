@@ -185,7 +185,7 @@ async function run({
     const child = spawn(
       process.execPath,
       [path.join(root, 'scripts/managed-service.js'), name],
-      { env, windowsHide: true, stdio: ['ignore', 'inherit', 'inherit', 'ipc'] }
+      { env, stdio: ['ignore', 'inherit', 'inherit', 'ipc'] }
     );
     children.set(name, child);
     child.on('exit', (code) => {

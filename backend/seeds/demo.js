@@ -390,7 +390,7 @@ async function writeDocumentation(plan, passwords, result) {
     'Cleanup aborts if local/server/manifest ownership is missing, markers disagree, or unrelated records reference demo data. Unmarked legacy demo data is never adopted or deleted.',
     ''
   );
-  await fs.writeFile(path.join(PROJECT_ROOT, 'DEMO.md'), lines.join('\n'), {
+  await fs.writeFile(path.join(DIRECTORY, 'DEMO.md'), lines.join('\n'), {
     mode: 0o600,
   });
   await fs.writeFile(

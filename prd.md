@@ -1,10 +1,10 @@
 # HostelFix — Product Requirements Document
 
-**Version:** 1.0 · **Planning date:** October 18, 2026 · **Prototype and presentation target:** October 21, 2026 (Asia/Kolkata)
+**Version:** 1.1 · **Original planning date:** October 18, 2026 (Asia/Kolkata)
 
-**Document status:** Implementation baseline. This task defines the application; it does not implement it. All requirements below describe planned behavior, not existing functionality.
+**Document status:** Product requirements and operating requirements for the implemented P0 application. P1 and P2 requirements retain their original priorities.
 
-**Repository inspection:** The repository root contained only an empty `prd.md`; there was no application, README, package manifest, Git repository, or applicable `AGENTS.md`. Use the stack and structure specified here. Only this document is created/updated during planning.
+**Operating baseline:** Ubuntu 24.04 and 26.04 LTS on x86_64, Node.js 24 LTS, and project-owned MongoDB 8.0 for local development and testing. GitHub Actions uses Ubuntu 24.04. [Ubuntu setup](README.md)
 
 **Interpretation:** MUST/required means binding for the stated priority. P0 is the demo release gate; P1 is designed here but can ship after P0; P2 is deferred. Dates and the possible October 22–23 feature challenge come from the project brief, not verified official hackathon rules. Do not describe HostelFix as AI-powered: its MVP prioritization and similarity matching are deterministic.
 
@@ -802,6 +802,10 @@ SLA and priority configuration is stored as a separate collection keyed by hoste
 
 Frontend and backend deploy as separate processes. The frontend communicates exclusively through the REST API. No server-side rendering depends on direct database access.
 
+The root npm lockfile covers the backend workspace. The Next.js frontend has its own
+lockfile. Root npm commands coordinate both applications and the local Ubuntu
+replica set. Install both dependency sets on the target platform.
+
 ### 11.2 Backend folder structure
 
 ```
@@ -1158,7 +1162,9 @@ Use `express-rate-limit` with a memory store for P0. Return `429 RATE_LIMITED` w
 | ---------------------- | -------- | ------------- | ------------------------------------------------------- |
 | `NODE_ENV`             | No       | `development` | Environment mode                                        |
 | `PORT`                 | No       | `5000`        | Backend server port                                     |
-| `MONGODB_URI`          | Yes      | —             | MongoDB connection string (must include `?replicaSet=`) |
+| `MONGODB_URI`          | Yes      | —             | Application replica-set connection string               |
+| `TEST_MONGODB_URI`     | In test  | —             | Exact local `hostelfix_test` replica-set connection     |
+| `HOSTELFIX_TEST_PORT`  | No       | `27017`       | Local tooling and test replica-set port                 |
 | `JWT_SECRET`           | Yes      | —             | ≥ 256-bit random secret for HS256                       |
 | `CORS_ORIGIN`          | Yes      | —             | Allowed frontend origin (e.g., `http://localhost:3000`) |
 | `UPLOAD_DIR`           | Yes      | —             | Absolute path to persistent upload storage directory    |
@@ -1171,13 +1177,13 @@ Use `express-rate-limit` with a memory store for P0. Return `429 RATE_LIMITED` w
 
 Frontend env (`.env.local`):
 
-| Variable              | Required | Default | Purpose                                                     |
-| --------------------- | -------- | ------- | ----------------------------------------------------------- |
-| `NEXT_PUBLIC_API_URL` | Yes      | —       | Backend API base URL (e.g., `http://localhost:5000/api/v1`) |
+| Variable                   | Required | Default | Purpose                                                            |
+| -------------------------- | -------- | ------- | ------------------------------------------------------------------ |
+| `NEXT_PUBLIC_API_BASE_URL` | Yes      | —       | Backend base URL ending in `/api/v1`. HTTPS for production builds. |
 
 ### 13.10 Deployment security
 
-- Run Node.js as a non-root user.
+- Run Node.js as a non-root service user on Ubuntu and grant that user access to the private upload directory.
 - Use `helmet` middleware for standard security headers.
 - Disable `X-Powered-By`.
 - Set `Content-Security-Policy` appropriate for the frontend.
@@ -1556,7 +1562,7 @@ Email/SMS/push notifications, SSO, email password recovery, WebSockets, offline 
 
 ### 17.9 End-to-end browser test (Playwright)
 
-**Test name:** `critical-workflow.spec.js`
+**Test file:** `frontend/tests/browser/workflows.spec.ts`
 
 **Scenario:** The complete happy-path workflow from §6:
 
@@ -1574,7 +1580,11 @@ Email/SMS/push notifications, SSO, email password recovery, WebSockets, offline 
 12. Student confirms closure; verify CLOSED.
 13. Verify activity timeline shows all events in order: CREATED, TRIAGED, ASSIGNED, WORK_STARTED, RESOLVED, CLOSED.
 
-**Environment:** Runs against the full backend with a seeded test database. Uses a separate test database that is reset before the test suite.
+**Environment:** Playwright runs headless Chromium on Ubuntu against a real frontend and
+backend. It creates uniquely owned fixtures in the dedicated `hostelfix_test`
+database on the project-owned replica set and cleans up by exact ID. The suite also
+checks private photos, cross-tab session handling, conflicts, rate limits, and
+paginated history.
 
 ---
 
@@ -1582,104 +1592,56 @@ Email/SMS/push notifications, SSO, email password recovery, WebSockets, offline 
 
 ### 18.1 Seed and reset commands
 
+From the repository root on Ubuntu, use the local development environment and
+the verified project-owned replica set.
+
 ```bash
-# Seed the database (additive — safe to run on an existing database)
+npm run db:start
 npm run seed
-
-# Reset and re-seed (destructive — drops all collections first; dev/demo only)
-npm run seed:reset
-
-# These commands are implemented in backend/seeds/index.js and backend/seeds/reset.js
+npm run demo:verify
+npm run demo:logins
 ```
 
-Both commands are idempotent: `npm run seed` uses upserts keyed on unique fields (email, hostel code, block code within hostel, room label within block, category code within hostel). `npm run seed:reset` drops all collections, then runs the full seed.
+A repeat seed preserves existing owned demo records and workflow changes.
+`npm run reset:demo` removes only records listed in the local demo's matching
+MongoDB manifest and then regenerates the demo. Cleanup is transactional and
+requires record markers, local ownership, and the absence of references from
+unrelated records. The seed and reset commands are restricted to local development.
 
 ### 18.2 Seeded accounts
 
-| Role    | Name            | Email                    | Password         | Hostel   | Notes                                                      |
-| ------- | --------------- | ------------------------ | ---------------- | -------- | ---------------------------------------------------------- |
-| STUDENT | Asha Student    | student.a@hostelfix.demo | DemoStudent@2026 | Hostel A | Room A-101, Block Alpha                                    |
-| STAFF   | Ravi Technician | staff.r@hostelfix.demo   | DemoStaff@2026!  | Hostel A | Categories: ELECTRICAL, PLUMBING; mustChangePassword: true |
-| ADMIN   | Priya Warden    | admin.p@hostelfix.demo   | DemoAdmin@2026!  | —        | adminHostelIds: [Hostel A]; mustChangePassword: false      |
-
-**Note:** Staff has `mustChangePassword: true` to demonstrate the forced password change flow. The demo script includes changing the staff password first.
+The seed creates 84 students, 15 technicians, and 2 administrators. Students
+belong to their rooms and hostels, staff have category assignments, and both
+administrators are scoped to the three demo hostels. Generated account details
+and the local enrollment code are in `.local/demo/DEMO.md`. Passwords are hashed
+before storing account records. Use separate browser profiles for each role.
 
 ### 18.3 Seeded infrastructure
 
-**Hostel A** (code: `HOSTEL-A`, enrollment code: `ENROLL-HOSTEL-A-2026`):
+The demo has 3 hostels, 12 wings and 48 rooms. The supported categories are
+electrical, plumbing, furniture, civil and cleaning. The seed supplies
+hostel-level SLA policies and eligible staff for assignment.
 
-- Block Alpha (code: `ALPHA`): Rooms A-101, A-102, A-103
-- Block Beta (code: `BETA`): Rooms B-201, B-202
+### 18.4 Seeded complaints
 
-**Categories** (Hostel A):
-
-| Code       | Name               | Description                             |
-| ---------- | ------------------ | --------------------------------------- |
-| ELECTRICAL | Electrical         | Fans, lights, switches, wiring          |
-| PLUMBING   | Plumbing           | Water supply, drainage, leaks           |
-| FURNITURE  | Furniture          | Beds, desks, chairs, wardrobes          |
-| CIVIL      | Civil & Structural | Walls, floors, ceilings, doors, windows |
-| CLEANING   | Cleaning & Hygiene | Room/corridor cleaning, pest control    |
-
-**SLA Policy:** Default policy from §10.13.
-
-### 18.4 Seeded sample complaints
-
-Three pre-existing complaints to populate dashboards:
-
-| #   | Owner | Title                          | Category   | Status    | Priority | Assignee | Cycle |
-| --- | ----- | ------------------------------ | ---------- | --------- | -------- | -------- | ----- |
-| 1   | Asha  | Broken ceiling fan in A-101    | ELECTRICAL | ASSIGNED  | MEDIUM   | Ravi     | 1     |
-| 2   | Asha  | Water leak under bathroom sink | PLUMBING   | SUBMITTED | HIGH     | —        | 1     |
-| 3   | Asha  | Desk drawer handle broken      | FURNITURE  | CLOSED    | LOW      | Ravi     | 1     |
-
-Each complaint includes realistic activity events matching its current status.
+The demo creates 84 complaints with relative dates and matching activity
+histories. There are 45 closed, 22 resolved, 8 assigned, 7 in progress, 1 triaged,
+and 1 submitted complaint. Each technician starts with one open job.
 
 ### 18.5 Step-by-step demo script
 
-**Preparation:** Run `npm run seed:reset`. Start backend and frontend. Open three browser profiles (or incognito windows) for the three roles.
-
-**Demo flow (approximately 8 minutes):**
-
-1. **Student registration** (1 min)
-   - Open registration page. Select Hostel A → Block Alpha → Room A-102.
-   - Enter enrollment code `ENROLL-HOSTEL-A-2026`, name "Demo Student", email, password.
-   - Submit. See "Account created" message. Log in.
-
-2. **Student submits a complaint** (1.5 min)
-   - Dashboard shows existing complaints for Asha.
-   - Click "New Complaint". Select ELECTRICAL category. Title: "Power outlet not working".
-   - Description: "The power outlet near the desk stopped working yesterday."
-   - Check "functionalityLoss". See priority suggestion: MEDIUM.
-   - Upload a photo. Submit.
-   - Verify complaint appears as SUBMITTED with deadlines.
-
-3. **Staff forced password change** (30 sec)
-   - Log in as staff. Redirected to password change.
-   - Change password. Re-login.
-
-4. **Admin triage and assignment** (1.5 min)
-   - Log in as admin. Dashboard shows unassigned count and overdue indicators.
-   - Open the new complaint. Review details and photo.
-   - Click "Triage" with note: "Valid electrical issue, routing to technician."
-   - Click "Assign" → select Ravi Technician from staff picker.
-   - Status is now ASSIGNED.
-
-5. **Staff completes work** (1.5 min)
-   - Staff dashboard shows the new assignment in work queue.
-   - Open complaint. Click "Start Work" with note: "Inspecting the outlet."
-   - Add a comment: "Found a loose connection, fixing now."
-   - Click "Resolve" with note: "Tightened the wire connections and tested with a multimeter."
-   - Status is now RESOLVED.
-
-6. **Student confirmation** (1 min)
-   - Student opens complaint. Sees RESOLVED status, resolution note, full timeline.
-   - Clicks "Confirm & Close" with note: "Working now, thank you."
-   - Optionally submits 5-star feedback: "Quick fix!"
-   - Status is CLOSED.
-
-7. **Timeline review** (1 min)
-   - Scroll through activity timeline showing: CREATED → TRIAGED → ASSIGNED → WORK_STARTED → RESOLVED → CLOSED, each with actor and timestamp.
+1. Run `npm run dev` and open `http://localhost:3000/login`.
+2. As a seeded student, open the reports page and submit a maintenance issue with
+   a photo. Confirm the submitted item appears in the student's list.
+3. As an administrator, open the issue, review priority, triage it, and assign it
+   to eligible staff in the student's hostel.
+4. In the assigned technician's queue, start the work and resolve it with a
+   note.
+5. As the original student, review the note and photo, close the issue, and leave
+   feedback. Review the activity timeline.
+6. Check the student, staff, and administrator dashboards for the updated counts.
+   For a repeatable demonstration, run `npm run reset:demo` against the same
+   local checkout-owned demo database.
 
 ---
 
@@ -1687,35 +1649,35 @@ Each complaint includes realistic activity events matching its current status.
 
 ### 19.1 Frontend deployment
 
-- **Platform:** Vercel (recommended for Next.js) or any static hosting with Node.js SSR support.
+- **Platform:** Vercel or a Next.js-compatible Node host, including an Ubuntu VM.
 - **Build:** `npm run build` produces the production bundle.
-- **Environment:** Set `NEXT_PUBLIC_API_URL` to the deployed backend URL (e.g., `https://api.hostelfix-demo.example.com/api/v1`).
-- **Routing:** All routes are handled by Next.js; configure the host for SPA fallback if using static export.
+- **Environment:** Set `NEXT_PUBLIC_API_BASE_URL` to the HTTPS backend URL ending in `/api/v1`. The build embeds it in browser assets, so an API URL change requires a rebuild.
+- **Routing:** Run the built application with the Next.js server or the hosting provider's Next.js runtime.
 
 ### 19.2 Backend deployment
 
 - **Platform:** Render, Railway, a VM (e.g., GCP/AWS free tier), or a container host.
-- **Runtime:** Node.js 20 LTS.
+- **Runtime:** Node.js 24 LTS. The repository pin is in `.nvmrc`.
 - **Start:** `NODE_ENV=production node src/server.js` (or `npm start`).
-- **Process management:** Use the platform's built-in process management. For VMs, use pm2 or systemd.
+- **Process management:** Use the platform's process manager. On Ubuntu VMs, configure systemd with a non-root service user, fixed working directory, deployment environment, and restart policy. Terminate HTTPS at a trusted reverse proxy.
 - **Port:** Bind to the platform-provided `PORT` env var or default 5000.
 
 ### 19.3 MongoDB replica set requirement
 
-- **Atlas (recommended for demo):** Use a free-tier M0 cluster on MongoDB Atlas. Atlas clusters are always replica sets.
-- **Local development:** Use `mongodb-memory-server` with `--replSet` for tests. For local development, start a single-node replica set:
+- **Production:** Use an authenticated, TLS-protected replica set with backups.
+- **Local development and testing:** Install and start the checkout-owned, single-member Ubuntu `rs0`. The manager verifies the process, its listener and its configuration before administering it.
   ```bash
-  mongod --replSet rs0 --port 27017
-  # Then in mongosh:
-  rs.initiate()
+  npm run db:install
+  npm run db:start
+  npm run db:health
   ```
-- **Connection string:** Must include `?replicaSet=<name>` (or Atlas provides this automatically). Transactions require a replica set; standalone MongoDB is not supported.
+- **Connection strings:** Local development uses `mongodb://127.0.0.1:27017/hostelfix?replicaSet=rs0`. Tests use `hostelfix_test` on the same owned instance. On an alternate port, set `HOSTELFIX_TEST_PORT` and both URIs consistently. Production uses the deployment replica-set URI.
 
 ### 19.4 Persistent image storage
 
 - **P0 requirement:** Uploaded images must survive server restarts and redeployments.
 - **Render/Railway:** Use a persistent disk mounted at `UPLOAD_DIR`. Render supports persistent disks on paid plans; Railway supports volumes.
-- **VM deployment:** `UPLOAD_DIR` points to a directory on the server's filesystem (e.g., `/var/data/hostelfix/uploads`). Ensure the directory exists and the Node process has read/write permissions.
+- **VM deployment:** Set `UPLOAD_DIR` to an absolute durable directory such as `/var/lib/hostelfix/uploads`. Grant access to the service user and verify upload persistence across restarts.
 - **Container deployment:** Mount a named Docker volume at `UPLOAD_DIR`:
   ```yaml
   volumes:
@@ -1730,7 +1692,7 @@ Set all variables from §13.9 on the deployment platform. Critical production va
 | Variable        | Production value                                                  |
 | --------------- | ----------------------------------------------------------------- |
 | `NODE_ENV`      | `production`                                                      |
-| `MONGODB_URI`   | Atlas connection string with credentials                          |
+| `MONGODB_URI`   | Authenticated, TLS-protected replica-set connection string        |
 | `JWT_SECRET`    | Cryptographically random ≥ 32 bytes, hex or base64                |
 | `CORS_ORIGIN`   | Deployed frontend URL (e.g., `https://hostelfix-demo.vercel.app`) |
 | `UPLOAD_DIR`    | Path to persistent volume                                         |
@@ -1761,9 +1723,9 @@ Set all variables from §13.9 on the deployment platform. Critical production va
 - [ ] `JWT_SECRET` is a unique, randomly generated secret (not reused from development).
 - [ ] `COOKIE_SECURE` is `true` (HTTPS required).
 - [ ] `CORS_ORIGIN` is the exact frontend URL.
-- [ ] MongoDB Atlas cluster is configured with authentication and IP allowlist.
+- [ ] MongoDB replica set is configured with authentication, TLS, and restricted network access.
 - [ ] `UPLOAD_DIR` is on persistent storage with adequate space (≥ 1 GB for demo).
-- [ ] `npm run seed` has been executed against the production database.
+- [ ] Demo fixtures are confined to the verified local development environment.
 - [ ] `npm run db:ensure-indexes` has been executed.
 - [ ] Health endpoints are configured as deployment probes.
 - [ ] `NODE_ENV=production` is set.
@@ -1775,14 +1737,14 @@ Set all variables from §13.9 on the deployment platform. Critical production va
 
 ### 20.1 Implementation risks
 
-| Risk                                                   | Impact                           | Mitigation                                                                 |
-| ------------------------------------------------------ | -------------------------------- | -------------------------------------------------------------------------- |
-| Three-day timeline for full P0                         | Features cut or bugs at demo     | Strict P0 scope; pre-built seed data; test the critical path first         |
-| MongoDB replica set requirement                        | Cannot use simplest local setup  | Use Atlas free tier for deployment; `mongodb-memory-server` for tests      |
-| Image upload persistence on free-tier hosting          | Uploads lost on redeploy         | Use Render persistent disk or a VM with stable storage; verify before demo |
-| Concurrent version conflicts confuse demo presenters   | Demo stalls on 409 errors        | Rehearse with seed data; use single-user-per-role demo flow                |
-| JWT secret or cookie misconfiguration in production    | Auth breaks entirely             | Document exact env vars; test login/refresh in deployed environment early  |
-| Rate limiting with memory store loses state on restart | Brief window of no rate limiting | Acceptable for demo; document Redis upgrade path for P1                    |
+| Risk                                                   | Impact                                  | Mitigation                                                                                              |
+| ------------------------------------------------------ | --------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| Three-day timeline for full P0                         | Features cut or bugs at demo            | Strict P0 scope; pre-built seed data; test the critical path first                                      |
+| MongoDB replica set requirement                        | Transactions require a writable primary | Use the project-owned Ubuntu replica set for local runs and an authenticated replica set for deployment |
+| Image upload persistence on free-tier hosting          | Uploads lost on redeploy                | Use Render persistent disk or a VM with stable storage; verify before demo                              |
+| Concurrent version conflicts confuse demo presenters   | Demo stalls on 409 errors               | Rehearse with seed data; use single-user-per-role demo flow                                             |
+| JWT secret or cookie misconfiguration in production    | Auth breaks entirely                    | Document exact env vars; test login/refresh in deployed environment early                               |
+| Rate limiting with memory store loses state on restart | Brief window of no rate limiting        | Acceptable for demo; document Redis upgrade path for P1                                                 |
 
 ### 20.2 Unresolved decisions
 

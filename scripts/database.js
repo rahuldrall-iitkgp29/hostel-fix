@@ -1,5 +1,5 @@
-const { spawn } = require('node:child_process');
 const { configuration } = require('./project-config');
+const { pathsForPort } = require('./mongodb/paths');
 async function inspect(settings) {
   if (settings.production) {
     const { createDatabase } = require('../backend/src/config/database');
@@ -25,7 +25,7 @@ async function inspect(settings) {
   try {
     await client.connect();
     const safety = require('./mongodb/safety');
-    await safety.verifyServer(client);
+    const { serverStatus } = await safety.verifyServer(client);
     await client.db('hostelfix').command({ ping: 1 });
     return {
       running: true,
@@ -33,59 +33,34 @@ async function inspect(settings) {
       port: settings.mongoPort,
       replicaSet: 'rs0',
       database: 'hostelfix',
+      pid: serverStatus.pid,
+      version: serverStatus.version,
     };
   } catch (error) {
     if (
       error.name === 'MongoServerSelectionError' &&
-      error.message.includes('ECONNREFUSED')
+      error.message.includes('ECONNREFUSED') &&
+      !require('./mongodb/linux-process').portOccupied(settings.mongoPort)
     )
       return { running: false, owned: false, port: settings.mongoPort };
     throw new Error(
-      'Database is unavailable or ownership cannot be verified; no process or data was modified.'
+      `Database is unavailable or ownership could not be verified. Inspect ${pathsForPort(settings.mongoPort).logPath}.`,
+      { cause: error }
     );
   } finally {
     await client.close();
   }
 }
-function manage(action, settings) {
+async function manage(action, settings) {
   if (settings.production)
     throw new Error(
       'Project-local MongoDB management is unavailable in production.'
     );
-  if (process.platform !== 'win32')
-    throw new Error(
-      'The existing portable MongoDB manager requires Windows. No database process was modified.'
-    );
-  return new Promise((resolve, reject) => {
-    const child = spawn(
-      'powershell.exe',
-      [
-        '-NoProfile',
-        '-ExecutionPolicy',
-        'Bypass',
-        '-File',
-        require('node:path').join(
-          settings.root,
-          `scripts/mongodb/${action}.ps1`
-        ),
-      ],
-      { env: settings.childEnv, stdio: 'inherit', windowsHide: true }
-    );
-    child.once('error', reject);
-    child.once('exit', (code) =>
-      code === 0
-        ? resolve()
-        : reject(new Error(`Database ${action} failed (${code}).`))
-    );
-  });
+  return require('./mongodb/manage').manage(action);
 }
 async function ensure(settings) {
   if (settings.production) return false;
-  const before = await inspect(settings);
-  if (before.running) return false;
-  await manage('start', settings);
-  await inspect(settings);
-  return true;
+  return manage('start', settings);
 }
 async function main(action) {
   const settings = configuration();
@@ -95,8 +70,7 @@ async function main(action) {
     const status = await inspect(settings);
     console.log(JSON.stringify(status, null, 2));
     if (action === 'health' && !status.running) process.exitCode = 1;
-  } else
-    await manage(action === 'init' ? 'init-replica-set' : action, settings);
+  } else await manage(action, settings);
 }
 if (require.main === module)
   main(process.argv[2] || 'status').catch((error) => {

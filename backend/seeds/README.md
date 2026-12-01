@@ -1,8 +1,9 @@
 # Local demo seeds
 
 Use the root interface: `npm run seed`, `npm run reset:demo`, `npm run demo:clean`,
-`npm run demo:verify`, and `npm run demo:logins`. See the root README and generated
-local-only DEMO.md for counts, credentials and commands.
+`npm run demo:verify`, and `npm run demo:logins`. The generated
+`.local/demo/DEMO.md` contains credentials for the local demo. The checked-in
+guide covers setup and what the seed creates. [Demo guide](../../DEMO.md)
 
 The CLI requires local development configuration and verifies the checkout-owned
 MongoDB replica set. Cleanup requires the local ownership file, a matching MongoDB

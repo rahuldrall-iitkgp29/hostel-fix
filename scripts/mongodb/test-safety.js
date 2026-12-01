@@ -67,13 +67,24 @@ check('reject nonlocal development URI before connection', () =>
     SetupError
   )
 );
-const state = { pid: 123, projectRoot, executable, configPath };
+const state = {
+  pid: 123,
+  projectRoot,
+  executable,
+  configPath,
+  start: '1024',
+  bootId: '27775696-f007-42c4-ba03-5c400c8ac119',
+};
 const parsed = {
   storage: { dbPath: dataDirectory },
   systemLog: {
     path: path.join(path.dirname(dataDirectory), 'mongodb-logs/mongod.log'),
   },
-  net: { bindIp: '127.0.0.1', port: Number(member.split(':')[1]) },
+  net: {
+    bindIp: '127.0.0.1',
+    port: Number(member.split(':')[1]),
+    unixDomainSocket: { enabled: false },
+  },
   replication: { replSetName: 'rs0' },
 };
 check('accept owned local process configuration', () =>
@@ -103,6 +114,38 @@ check('reject another process PID', () =>
     SetupError
   )
 );
+check('reject an ownership record without a Linux start identity', () =>
+  assert.throws(
+    () =>
+      validateOwnership({ ...state, start: undefined }, parsed, { pid: 123 }),
+    SetupError
+  )
+);
+check('require case-sensitive checkout paths', () =>
+  assert.throws(
+    () =>
+      validateOwnership(
+        { ...state, executable: executable.toUpperCase() },
+        parsed,
+        { pid: 123 }
+      ),
+    SetupError
+  )
+);
+check('reject a MongoDB Unix-domain listener configuration', () =>
+  assert.throws(
+    () =>
+      validateOwnership(
+        state,
+        {
+          ...parsed,
+          net: { ...parsed.net, unixDomainSocket: { enabled: true } },
+        },
+        { pid: 123 }
+      ),
+    SetupError
+  )
+);
 check('reject another checkout data directory', () =>
   assert.throws(
     () =>
@@ -124,7 +167,7 @@ check('reject public network binding', () =>
         state,
         {
           ...parsed,
-          net: { bindIp: '0.0.0.0', port: Number(member.split(':')[1]) },
+          net: { ...parsed.net, bindIp: '0.0.0.0' },
         },
         { pid: 123 }
       ),
